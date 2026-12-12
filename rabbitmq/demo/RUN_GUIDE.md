@@ -1,138 +1,541 @@
-# RabbitMQ Publisher–Subscriber — G2 Message Distribution
+# Hướng dẫn chạy bài thực hành Publisher–Subscriber với RabbitMQ
 
-Yêu cầu: JDK 21, Maven, Docker Compose. Chạy các lệnh tại `rabbitmq/demo`.
+## 1. Yêu cầu môi trường
+
+- JDK 21
+- Maven
+- Docker Desktop và Docker Compose
+- RabbitMQ 4 Management
+
+Toàn bộ bài thực hành sử dụng dữ liệu đăng ký môn giả lập,
+không sử dụng cơ sở dữ liệu, REST API hoặc dịch vụ email thực tế.
+Các message được truyền nhận qua RabbitMQ thật.
+
+Chạy các lệnh trong thư mục `rabbitmq/demo`.
+
+## 2. Khởi động hệ thống
+
+Khởi động RabbitMQ:
 
 ```sh
 docker compose up -d
-mvn clean test
+docker compose ps
 ```
 
-`mvn test` chạy mô phỏng 6 event: ở chế độ `separate`, cả ba subscriber đều nhận từng event; ở chế độ `shared`, mỗi event được giao cho một subscriber. Mô phỏng dùng vòng luân phiên cố định để dễ đọc log, còn RabbitMQ phân phối theo consumer đang sẵn sàng. Kiểm tra với broker thật bằng PowerShell: `$env:RUN_RABBITMQ_IT='true'; mvn test`; hoặc Bash: `RUN_RABBITMQ_IT=true mvn test`. Test dùng queue tạm, đọc JSON và ACK.
+Build project:
 
-## Câu 1 — separate (fanout)
+```sh
+mvn clean package
+```
 
-Mở bốn terminal, chạy lần lượt mỗi lệnh trong một terminal:
+Thông tin kết nối:
+
+- AMQP: localhost:5672
+- Management UI: http://localhost:15672
+- Username: guest
+- Password: guest
+
+Các biến môi trường có thể cấu hình:
+
+- `RABBITMQ_HOST`
+- `RABBITMQ_PORT`
+- `RABBITMQ_USER`
+- `RABBITMQ_PASSWORD`
+
+## 3. Các lệnh của Publisher
+
+| Lệnh | Chức năng |
+| --- | --- |
+| `publish <studentId> <courseId> <credits>` | Gửi thông báo đăng ký môn mới |
+| `list` | Hiển thị các sự kiện đã gửi trong phiên hiện tại |
+| `resend <eventId>` | Gửi lại thông báo với cùng eventId |
+| `quit` | Thoát chương trình |
+
+Đơn giá học phí: 500.000 VNĐ/tín chỉ.
+
+Mỗi terminal phải được mở tại thư mục `rabbitmq/demo`.
+
+Trước khi thực hiện câu tiếp theo, dừng các chương trình Java
+của câu trước bằng Ctrl+C. Giữ RabbitMQ hoạt động.
+
+Nếu chạy lại thực nghiệm, kiểm tra các queue liên quan trong
+Management UI để tránh message tồn đọng từ lần chạy trước.
+Chỉ purge message cũ của queue thực nghiệm khi không còn
+consumer đang hoạt động.
+
+## Câu 1 — Separate Queue (Fanout)
+
+### Khởi động chương trình
+
+Mở 4 terminal và chạy lần lượt:
+
+Terminal 1 — Email:
 
 ```sh
 mvn -q exec:java '-Dexec.mainClass=com.example.subscriber.EmailSubscriber' '-Dexec.args=separate'
+```
+
+Terminal 2 — Học phí:
+
+```sh
 mvn -q exec:java '-Dexec.mainClass=com.example.subscriber.TuitionSubscriber' '-Dexec.args=separate'
+```
+
+Terminal 3 — Thời khóa biểu:
+
+```sh
 mvn -q exec:java '-Dexec.mainClass=com.example.subscriber.TimetableSubscriber' '-Dexec.args=separate'
+```
+
+Terminal 4 — Publisher:
+
+```sh
 mvn -q exec:java '-Dexec.mainClass=com.example.publisher.RegistrationPublisher' '-Dexec.args=separate'
 ```
 
-Trong terminal publisher, nhập `publish SV001 INT101 3`, rồi `publish SV001 MATH101 2`. Từng `eventId` sẽ xuất hiện trong log `[RECEIVED]` và `[ACK]` của cả ba queue `registration.email`, `registration.tuition`, `registration.timetable`.
+Đảm bảo cả ba subscriber đã sẵn sàng nhận message trước khi
+gửi thông báo.
 
-## Câu 2 — shared (competing consumers)
+### Dữ liệu thực nghiệm
 
-Dừng bốn tiến trình trên bằng Ctrl+C, mở bốn terminal mới và chạy:
+Nhập vào terminal Publisher:
+
+```text
+publish SV001 INT3117 3
+```
+
+### Kết quả dự kiến
+
+Cả ba subscriber đều nhận và ACK cùng một eventId.
+
+| Subscriber | Kết quả |
+| --- | --- |
+| Email | Mô phỏng gửi email cho SV001 |
+| Học phí | Cộng 1.500.000 VNĐ |
+| Thời khóa biểu | Thêm môn INT3117 |
+
+Exchange: `registration.events`.
+
+Các queue:
+
+- `registration.email`
+- `registration.tuition`
+- `registration.timetable`
+
+Ảnh minh chứng: Hình 1–4 trong README.md.
+
+## Câu 2 — Shared Queue (Competing Consumers)
+
+### Khởi động chương trình
+
+Dừng cả bốn chương trình của câu 1.
+
+Terminal 1 — Email:
 
 ```sh
 mvn -q exec:java '-Dexec.mainClass=com.example.subscriber.EmailSubscriber' '-Dexec.args=shared'
+```
+
+Terminal 2 — Học phí:
+
+```sh
 mvn -q exec:java '-Dexec.mainClass=com.example.subscriber.TuitionSubscriber' '-Dexec.args=shared'
+```
+
+Terminal 3 — Thời khóa biểu:
+
+```sh
 mvn -q exec:java '-Dexec.mainClass=com.example.subscriber.TimetableSubscriber' '-Dexec.args=shared'
+```
+
+Terminal 4 — Publisher:
+
+```sh
 mvn -q exec:java '-Dexec.mainClass=com.example.publisher.RegistrationPublisher' '-Dexec.args=shared'
 ```
 
-Nhập nhiều lệnh `publish SV001 INT101 3` để quan sát phân phối. Cả ba chương trình cùng consume queue `registration.shared`; mỗi event chỉ được một subscriber nhận và ACK. Thứ tự chia có thể khác giữa các lần chạy. Vì mỗi subscriber giữ nghiệp vụ G1 riêng, ở chế độ shared chỉ nghiệp vụ của subscriber nhận được event mới chạy. Chế độ này dùng để minh họa competing consumers, không tạo đủ ba kết quả nghiệp vụ cho mỗi event.
+### Dữ liệu thực nghiệm
 
-Publisher giữ các event trong phiên hiện tại: `list` để xem `eventId`, `resend <eventId>` để gửi lại cùng ID, `quit` để thoát. G1 vẫn xử lý event gửi lại như event mới; chưa có idempotency. Tuition cộng 500.000 VND/tín chỉ theo sinh viên và Timetable giữ danh sách môn trong bộ nhớ tiến trình. Subscriber dùng JSON và manual ACK. Publisher mặc định ở chế độ `separate` nếu không truyền tham số.
+Nhập lần lượt vào terminal Publisher:
 
-Hai chế độ dùng exchange khác nhau để tránh lẫn dữ liệu: `registration.events` và `registration.events.shared` (đều là fanout). AMQP: `localhost:5672`; Management UI: <http://localhost:15672> (guest/guest). Có thể cấu hình `RABBITMQ_HOST`, `RABBITMQ_PORT`, `RABBITMQ_USER`, `RABBITMQ_PASSWORD`. Dừng broker: `docker compose down`.
-
-## Câu 3 — Message Reliability (G3)
-
-Queue Tuition của câu 1 hiện là `registration.tuition` với `durable=true`, `autoDelete=false`. Câu 3 dùng exchange và queue riêng để không ảnh hưởng câu 1–2:
-
-| Kịch bản | Exchange | Queue | Cấu hình |
-| --- | --- | --- | --- |
-| BEFORE | `registration.reliability.before` | `registration.tuition.before` | `durable=false`, `exclusive=true`, `autoDelete=true` |
-| AFTER | `registration.reliability.after` | `registration.tuition.after` | `durable=true`, `autoDelete=false` |
-
-Chạy tại `rabbitmq/demo`:
-
-```sh
-docker compose up -d
-mvn clean test
+```text
+publish SV001 INT3117 3
+publish SV001 INT3306 3
+publish SV001 INT3405 3
+publish SV001 INT2204 3
+publish SV001 INT2215 3
+publish SV001 INT2208 3
 ```
 
-**BEFORE:** Mở TuitionSubscriber trước để tạo queue và đăng ký consumer:
+### Kết quả thực nghiệm
+
+| Subscriber | Các môn nhận được | Số message |
+| --- | --- | --- |
+| Email | INT3117, INT2204 | 2 |
+| Học phí | INT3306, INT2215 | 2 |
+| Thời khóa biểu | INT3405, INT2208 | 2 |
+| Tổng | | 6 |
+
+Trong lần thực nghiệm, mỗi subscriber nhận 2 message.
+Học phí chỉ cộng 3.000.000 VNĐ và thời khóa biểu chỉ có 2 môn.
+
+Cả ba subscriber cùng consume queue `registration.shared`,
+được binding vào exchange `registration.events.shared`.
+
+Mỗi message được một consumer nhận và xử lý trong điều kiện
+hoạt động bình thường. Thứ tự và số lượng message phân phối
+cho từng consumer có thể khác giữa các lần chạy.
+
+Ảnh minh chứng: Hình 5–8 trong README.md.
+
+## Câu 3 — Message Reliability
+
+Câu 3 sử dụng exchange và queue riêng cho hai kịch bản.
+
+| Kịch bản | Exchange | Queue |
+| --- | --- | --- |
+| BEFORE | `registration.reliability.before` | `registration.tuition.before` |
+| AFTER | `registration.reliability.after` | `registration.tuition.after` |
+
+Dừng cả bốn chương trình của câu 2.
+Chỉ sử dụng hai terminal cho câu 3.
+
+### BEFORE — Sử dụng queue tạm thời
+
+Queue được cấu hình:
+
+- `durable=false`
+- `exclusive=true`
+- `autoDelete=true`
+
+Bước 1: Khởi động Học phí tại Terminal 1:
 
 ```sh
 mvn -q exec:java '-Dexec.mainClass=com.example.subscriber.TuitionSubscriber' '-Dexec.args=before'
 ```
 
-Khi thấy `Waiting queue=registration.tuition.before`, dừng tiến trình bằng Ctrl+C. Queue auto-delete sẽ biến mất. Ở terminal khác, chạy publisher:
+Khi xuất hiện trạng thái Waiting, nhấn Ctrl+C để tắt Học phí.
+
+Bước 2: Truy cập RabbitMQ Management UI, chọn Queues and
+Streams và kiểm tra queue `registration.tuition.before`
+đã biến mất.
+
+Bước 3: Khởi động Publisher tại Terminal 2:
 
 ```sh
 mvn -q exec:java '-Dexec.mainClass=com.example.publisher.RegistrationPublisher' '-Dexec.args=before'
 ```
 
-Nhập đúng 5 dòng (mỗi dòng tạo một `eventId`):
+Giữ Học phí ở trạng thái tắt, nhập 5 yêu cầu đăng ký môn
+vào terminal Publisher:
 
 ```text
-publish SV_G3_1 G3_COURSE 3
-publish SV_G3_2 G3_COURSE 3
-publish SV_G3_3 G3_COURSE 3
-publish SV_G3_4 G3_COURSE 3
-publish SV_G3_5 G3_COURSE 3
-quit
+publish SV001 INT3117 3
+publish SV001 INT3306 3
+publish SV001 INT3405 3
+publish SV001 INT2204 3
+publish SV001 INT2215 3
 ```
 
-Mở lại TuitionSubscriber `before` bằng lệnh trên. Dự kiến: không thấy 5 dòng `[RECEIVED]`, vì queue đã bị xóa khi consumer cuối cùng dừng và không có binding lúc publish. Publisher vẫn log `PUBLISHED` vì fanout exchange nhận message; không đảm bảo đã có queue nhận.
+Chụp ảnh Publisher và danh sách queue trên Management UI.
 
-**AFTER:** Dừng TuitionSubscriber. Chạy publisher với `'-Dexec.args=after'` thay cho `before`, nhập cùng 5 dòng trên. Publisher tạo queue durable trước khi gửi, message được đặt `deliveryMode=2` (persistent). Kiểm tra `registration.tuition.after` trong Management UI thấy 5 message Ready. Mở TuitionSubscriber với `'-Dexec.args=after'`. Dự kiến: đủ 5 dòng `[RECEIVED]` và `[ACK]` với cùng `eventId` đã publish; tổng học phí từng sinh viên là 1.500.000 VND. Sau ACK, Ready về 0. Queue AFTER tồn tại qua các lần chạy, nên nếu còn message cũ, kiểm tra hoặc xóa queue `registration.tuition.after` trong Management UI trước khi làm lại để số đếm bắt đầu từ 0.
+Bước 4: Khởi động lại Học phí tại Terminal 1:
 
-Test tự động dùng queue/exchange tạm riêng và kiểm tra mất 5 message BEFORE, giữ và ACK đủ 5 message AFTER bằng RabbitMQ thật. PowerShell: `$env:RUN_RABBITMQ_IT='true'; mvn test`; Bash: `RUN_RABBITMQ_IT=true mvn test`.
+```sh
+mvn -q exec:java '-Dexec.mainClass=com.example.subscriber.TuitionSubscriber' '-Dexec.args=before'
+```
 
-## Câu 4 — Extensibility (G4)
+Kết quả: Học phí không nhận lại được thông báo nào trong
+5 thông báo đã gửi vì queue đã bị xóa khi subscriber
+ngắt kết nối.
 
-Muốn thêm chương trình Thống kê sĩ số từng môn, có phải sửa chương trình Đăng ký không? Không. `StatisticsSubscriber` dùng queue riêng `registration.statistics`, binding vào fanout exchange `registration.events`. Publisher vẫn gửi cùng JSON như trước; mỗi subscriber nhận một bản sao. Sĩ số được tính theo `studentId` duy nhất cho từng `courseId` trong bộ nhớ tiến trình. Subscriber ACK thủ công sau khi cập nhật; khởi động lại sẽ bắt đầu đếm từ đầu.
+Publisher vẫn ghi log PUBLISHED nhưng điều đó không đảm bảo
+message đã được chuyển đến một queue.
 
-Chạy tại `rabbitmq/demo` với RabbitMQ đang hoạt động. Mở terminal thứ nhất:
+Ảnh minh chứng: Hình 9–11 trong README.md.
+
+### AFTER — Sử dụng queue bền vững
+
+Dừng cả Publisher và Học phí của kịch bản BEFORE.
+
+Queue AFTER được cấu hình:
+
+- `durable=true`
+- `autoDelete=false`
+- Persistent message (`deliveryMode=2`)
+- Manual ACK
+
+Kiểm tra queue `registration.tuition.after` không còn
+message tồn đọng từ lần chạy trước.
+
+Bước 1: Chỉ khởi động Publisher tại Terminal 2:
+
+```sh
+mvn -q exec:java '-Dexec.mainClass=com.example.publisher.RegistrationPublisher' '-Dexec.args=after'
+```
+
+Publisher tạo queue durable và binding trước khi gửi message.
+
+Chưa khởi động Học phí tại Terminal 1.
+
+Bước 2: Nhập 5 yêu cầu đăng ký môn:
+
+```text
+publish SV001 INT3117 3
+publish SV001 INT3306 3
+publish SV001 INT3405 3
+publish SV001 INT2204 3
+publish SV001 INT2215 3
+```
+
+Bước 3: Kiểm tra queue `registration.tuition.after`
+trên Management UI.
+
+| Thuộc tính | Giá trị |
+| --- | --- |
+| Ready | 5 |
+| Unacked | 0 |
+| Total | 5 |
+
+Chụp ảnh queue trước khi bật Học phí.
+
+Bước 4: Khởi động Học phí tại Terminal 1:
+
+```sh
+mvn -q exec:java '-Dexec.mainClass=com.example.subscriber.TuitionSubscriber' '-Dexec.args=after'
+```
+
+Kết quả: Học phí nhận và ACK đủ 5 message.
+
+| Môn học | Học phí cộng thêm | Tổng học phí (VNĐ) |
+| --- | ---: | ---: |
+| INT3117 | 1.500.000 | 1.500.000 |
+| INT3306 | 1.500.000 | 3.000.000 |
+| INT3405 | 1.500.000 | 4.500.000 |
+| INT2204 | 1.500.000 | 6.000.000 |
+| INT2215 | 1.500.000 | 7.500.000 |
+
+Sau khi xử lý và ACK, số message Ready trở về 0.
+
+Ảnh minh chứng: Hình 12–14 trong README.md.
+
+### So sánh kết quả
+
+| Tiêu chí | BEFORE | AFTER |
+| --- | --- | --- |
+| Số message gửi | 5 | 5 |
+| Số message nhận lại | 0 | 5 |
+| Số message bị mất | 5 | 0 |
+| Tổng học phí | 0 VNĐ | 7.500.000 VNĐ |
+
+Thực nghiệm này kiểm tra khả năng giữ message khi subscriber
+ngừng hoạt động, không kiểm tra việc khởi động lại broker.
+
+## Câu 4 — Extensibility
+
+Dừng cả hai chương trình của câu 3.
+
+Bổ sung StatisticsSubscriber mà không thay đổi mã nguồn
+RegistrationPublisher.
+
+### Khởi động chương trình
+
+Terminal 1 — Thống kê sĩ số:
 
 ```sh
 mvn -q exec:java '-Dexec.mainClass=com.example.subscriber.StatisticsSubscriber'
 ```
 
-Khi thấy `Waiting queue=registration.statistics exchange=registration.events`, mở terminal thứ hai:
+Terminal 2 — Publisher:
 
 ```sh
 mvn -q exec:java '-Dexec.mainClass=com.example.publisher.RegistrationPublisher' '-Dexec.args=separate'
 ```
 
-Nhập lần lượt:
+### Dữ liệu thực nghiệm
 
 ```text
-publish SV_G4_1 G4_INT101 3
-publish SV_G4_2 G4_INT101 3
-publish SV_G4_3 G4_MATH101 2
+publish SV001 INT3117 3
+publish SV002 INT3117 3
+publish SV003 INT3306 3
 ```
 
-Đối chiếu ba `eventId` trong log `[PUBLISHER] PUBLISHED` với `[RECEIVED]`, `[STATISTICS]` và `[ACK]`. Sĩ số `G4_INT101` tăng từ 1 lên 2; `G4_MATH101` là 1. Trong Management UI, queue `registration.statistics` có binding tới `registration.events` và số message Ready trở về 0 sau ACK. Có thể chạy thêm Email, Tuition, Timetable ở chế độ `separate` để thấy chúng vẫn nhận các event này. Không dùng chế độ `shared` cho StatisticsSubscriber.
+### Kết quả thực nghiệm
 
-## Câu 5 — Idempotency (G5)
+| Môn học | Sinh viên đăng ký | Sĩ số |
+| --- | --- | ---: |
+| INT3117 | SV001, SV002 | 2 |
+| INT3306 | SV003 | 1 |
 
-Một thông báo bị gửi 2 lần: học phí có bị cộng 2 lần không? Sửa thế nào? Kịch bản BEFORE cộng cả hai lần; AFTER dùng `HashSet` lưu `eventId` đã xử lý để bỏ qua lần cộng trùng, nhưng vẫn manual ACK. Hai kịch bản dùng exchange và queue riêng, không nhận dữ liệu từ câu 1–4:
+StatisticsSubscriber nhận và ACK đủ 3 thông báo.
+
+Sĩ số được tính theo số studentId duy nhất của từng courseId
+và được lưu trong bộ nhớ tiến trình.
+
+Subscriber mới sử dụng queue `registration.statistics`,
+binding vào exchange `registration.events` hiện có.
+
+Trong RabbitMQ Management UI, chọn Exchanges,
+sau đó chọn `registration.events` và kiểm tra các binding:
+
+- `registration.email`
+- `registration.tuition`
+- `registration.timetable`
+- `registration.statistics`
+
+Không cần sửa RegistrationPublisher để bổ sung subscriber mới.
+Không sử dụng chế độ shared cho StatisticsSubscriber.
+
+Ảnh minh chứng: Hình 15–17 trong README.md.
+
+## Câu 5 — Idempotency
+
+Dừng cả hai chương trình của câu 4.
+
+Câu 5 sử dụng exchange và queue riêng cho hai kịch bản.
 
 | Kịch bản | Exchange | Queue |
 | --- | --- | --- |
 | BEFORE | `registration.idempotency.before` | `registration.tuition.idempotency.before` |
 | AFTER | `registration.idempotency.after` | `registration.tuition.idempotency.after` |
 
-Chạy tại `rabbitmq/demo` với RabbitMQ đang hoạt động. Ở terminal thứ nhất, chạy subscriber BEFORE:
+### BEFORE — Chưa chống trùng
+
+Terminal 1 — Học phí:
 
 ```sh
 mvn -q exec:java '-Dexec.mainClass=com.example.subscriber.TuitionSubscriber' '-Dexec.args=g5-before'
 ```
 
-Ở terminal thứ hai, chạy publisher BEFORE:
+Terminal 2 — Publisher:
 
 ```sh
 mvn -q exec:java '-Dexec.mainClass=com.example.publisher.RegistrationPublisher' '-Dexec.args=g5-before'
 ```
 
-Trong publisher, nhập `publish SV_G5 G5_COURSE 3`, sao chép `eventId` từ dòng `[PUBLISHER] PUBLISHED`, rồi nhập `resend <eventId>` với ID vừa nhận. Cả hai dòng publish phải có cùng `eventId`. Subscriber log `duplicate=false` rồi `duplicate=true`, cùng với `[ACK]` cho cả hai; tổng học phí lần lượt là 1.500.000 rồi 3.000.000 VND.
+Nhập vào terminal Publisher:
 
-Dừng hai tiến trình bằng Ctrl+C. Lặp lại hai lệnh trên với `'-Dexec.args=g5-after'` ở cả subscriber và publisher, dùng lại thao tác `publish` rồi `resend` với `eventId` mới. Subscriber log `duplicate=false` rồi `duplicate=true`, `amount=0 VND` ở lần trùng, tổng học phí vẫn là 1.500.000 VND và cả hai message đều được ACK.
+```text
+publish SV001 INT3117 3
+```
 
-`HashSet` và tổng học phí chỉ tồn tại trong bộ nhớ subscriber. Trước khi chạy lại, kiểm tra queue G5 trong Management UI và xóa message Ready cũ nếu có; khởi động lại subscriber sẽ xóa trạng thái chống trùng trong bộ nhớ.
+Sao chép eventId vừa được tạo, sau đó nhập:
+
+```text
+resend <eventId>
+```
+
+Thay `<eventId>` bằng mã thực tế của thông báo vừa gửi.
+
+Không sử dụng publish lần thứ hai vì lệnh publish sẽ tạo
+eventId mới.
+
+Kết quả:
+
+| Lần nhận | Duplicate | Tiền cộng thêm | Tổng học phí |
+| --- | --- | ---: | ---: |
+| 1 | false | 1.500.000 | 1.500.000 |
+| 2 | true | 1.500.000 | 3.000.000 |
+
+Cả hai message đều được ACK nhưng học phí bị cộng trùng.
+
+Ảnh minh chứng: Hình 18–19 trong README.md.
+
+### AFTER — Có chống trùng
+
+Dừng cả hai chương trình của kịch bản BEFORE.
+
+Terminal 1 — Học phí:
+
+```sh
+mvn -q exec:java '-Dexec.mainClass=com.example.subscriber.TuitionSubscriber' '-Dexec.args=g5-after'
+```
+
+Terminal 2 — Publisher:
+
+```sh
+mvn -q exec:java '-Dexec.mainClass=com.example.publisher.RegistrationPublisher' '-Dexec.args=g5-after'
+```
+
+Nhập:
+
+```text
+publish SV001 INT3117 3
+```
+
+Sao chép eventId mới và nhập:
+
+```text
+resend <eventId>
+```
+
+Kết quả:
+
+| Lần nhận | Duplicate | Tiền cộng thêm | Tổng học phí |
+| --- | --- | ---: | ---: |
+| 1 | false | 1.500.000 | 1.500.000 |
+| 2 | true | 0 | 1.500.000 |
+
+Subscriber sử dụng HashSet lưu các eventId đã xử lý.
+Khi nhận lại eventId trùng, subscriber không cộng thêm
+học phí nhưng vẫn manual ACK.
+
+Không khởi động lại Học phí giữa hai lần gửi message.
+
+HashSet và tổng học phí chỉ tồn tại trong bộ nhớ tiến trình.
+Khởi động lại subscriber sẽ làm mất trạng thái đã lưu.
+
+Ảnh minh chứng: Hình 20–21 trong README.md.
+
+## 4. Kiểm thử tự động
+
+Chạy kiểm thử thông thường:
+
+```sh
+mvn clean test
+```
+
+Kiểm thử với RabbitMQ thật bằng PowerShell:
+
+```powershell
+$env:RUN_RABBITMQ_IT='true'
+mvn test
+```
+
+Hoặc Bash:
+
+```bash
+RUN_RABBITMQ_IT=true mvn test
+```
+
+Các kiểm thử bao gồm:
+
+- Phân phối message qua queue riêng và queue chung.
+- Truyền nhận JSON và manual ACK.
+- Khả năng giữ message khi subscriber ngừng hoạt động.
+
+Kiểm thử sử dụng queue và exchange riêng để hạn chế ảnh hưởng
+đến dữ liệu thực nghiệm.
+
+Kết quả kiểm thử cuối cùng với RabbitMQ thật:
+
+- Tests run: 4
+- Failures: 0
+- Errors: 0
+- Skipped: 0
+- BUILD SUCCESS
+
+## 5. Dừng hệ thống
+
+Dừng các chương trình Java bằng Ctrl+C.
+
+Dừng RabbitMQ:
+
+```sh
+docker compose down
+```
+
+## 6. Tài liệu và minh chứng
+
+- [Báo cáo kết quả thực nghiệm](./README.md)
+- [Thư mục ảnh minh chứng](./evidences/)
